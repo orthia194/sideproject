@@ -3,6 +3,8 @@
 > **1탄 요약**: `Qwen2.5-7B-Instruct` → SwiGLU FFN Width-Only 프루닝(`5.15B`) + Full-Vocab KD + Model Soup + GRPO + AWQ  
 > **2탄 목표**: 1탄에서 구축한 **`orthia/qwen2.5-5.15b-soup2575-AWQ`**(로컬 8GB 타겟) 및 **`orthia/qwen2.5-5.15b-grpo`** / **`Qwen2.5-7B-Instruct`**의 **벤치마크 품질 손실 없이** 단일·소배치(`Batch=1~4`) 추론 속도를 극대화하는 한국어 특화 Speculative Decoding 구축.
 
+![Part 2 Speedup](./assets/fig2_part2_speedup.png)
+
 ---
 
 ## 1. 공개 자산 목록 (Hugging Face `orthia`, All Public)

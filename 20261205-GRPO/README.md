@@ -7,6 +7,8 @@
 > * **4-bit 로컬 8GB 최적 밸런스 (`orthia/qwen2.5-5.15b-soup2575-AWQ`)**: 평균 **`84.5%`** 보존 (`Qwen2.5-3B 83.3%` · `M-Prometheus-3B 81.2%` 종합 추월, 정성 `T1~T4` 4/4 올패스, L4 기준 단일 추론 `1.69배` 가속).
 > * **4-bit 로컬 8GB 수리·판사 특화 (`orthia/qwen2.5-5.15b-grpo-AWQ`)**: 평균 **`83.2%`** (`Ko-GSM8K 58.0%` AWQ 최고점, **`Ko-Judge 85.5%`로 양자화 후에도 원본 7B 추월**).
 
+![Part 1 Quality](../assets/fig1_part1_quality.png)
+
 ---
 
 ## 1. 프로젝트 배경, 전략 진화 및 환경

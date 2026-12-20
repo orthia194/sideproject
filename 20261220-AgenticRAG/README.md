@@ -70,6 +70,8 @@
 
 > **목표**: 1탄(`5.15B-grpo`) + 2탄(`EAGLE-3`) 엔진 위에 **`Qwen3-Embedding-0.6B` + `BM25(CSC)` + `Qwen3-Reranker-0.6B` Hybrid RAG**, **실시간 웹 검색**, **안전한 AST 계산기**를 `FastMCP`로 연결하고 **Tool-Use SFT → Multi-turn GRPO(RLVR)**로 자율 에이전트를 구축.
 
+![Part 3 Agentic RAG](./assets/fig3_part3_agentic_rag.png)
+
 ---
 
 ## 1. 공개 자산 목록 (Hugging Face `orthia`, All Public)
