@@ -64,8 +64,7 @@ Qwen2.5-7B-Instruct (7.62B, 28L, FFN 18,944)
 
 ### 3.2 [2탄] Speculative Decoding 무손실 가속 (`eval_one` 850문항, `L4` GPU)
 ![Part 2 Speedup](./assets/fig2_part2_speedup.png)
-*(※ 1탄 표는 `enforce_eager=True` 및 일부 `G4` 환경 기준이며, 2탄 표는 공정 비교를 위해 동일 `L4` GPU · `CUDA Graph ON` 환경에서 `Baseline`부터 재측정한 수치입니다. 커널·연산 순서 차이에 따른 `±1~1.5%p` 변동이 존재합니다.)*
-
+*(※ 1탄 표는 `enforce_eager=True` 및 일부 `G4` 환경 기준이며, 2탄 표는 공정 비교를 위해 동일 `L4` GPU · `CUDA Graph ON` 환경에서 `Baseline`부터 재측정한 수치입니다. 실행 환경 및 커널·연산 순서 차이에 따른 미세 오차가 누적되어 최대 `±1.5%p` 변동이 발생할 수 있습니다.)*
 | Target 모델 | 가속 구성 | **vs 7B 평균** | `B=1` TPS | `B=4` TPS | Acc / $\tau$ |
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | **`5.15B-soup2575-AWQ`** | 단독 Baseline | 83.0% | 72.0 (`1.00x`) | 197.8 (`1.00x`) | - |
