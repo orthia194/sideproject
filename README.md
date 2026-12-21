@@ -79,6 +79,7 @@ Qwen2.5-7B-Instruct (7.62B, 28L, FFN 18,944)
 ### 3.3 [3탄] 한국어 Deep-Research / MCP Agentic RAG (`Zero-Leakage 269건`, `G4` GPU)
 *(로컬 Hybrid RAG 검색기: `BM25(CSC) + Qwen3-Embedding-0.6B + Reranker` → **`Recall@1 98.6%`, `Recall@5 100.0%`**)*
 ![Part 3 Agentic RAG](./assets/fig3_part3_agentic_rag.png)
+*(※ 1탄 표는 `enforce_eager=True` 및 일부 `G4` 환경 기준이며, 2탄 표는 공정 비교를 위해 동일 `L4` GPU · `CUDA Graph ON` 환경에서 `Baseline`부터 재측정한 수치입니다. 커널·연산 순서 차이에 따른 `±1~1.5%p` 변동이 존재합니다.)*
 
 | 모델 | **Overall** | `single_hop` | `multi_hop` | `search_calc` | `pure_calc` | `abstain` | `no_tool` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
