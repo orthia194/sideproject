@@ -89,3 +89,57 @@
 - [ ] **Stage 2-B (예정):** `T=2` 수직 루프 순차 오픈(Shortcut Competition 차단 커리큘럼) → **GRPO (RLVR)** 결합으로 `5.15B-grpo (62.0%)` 돌파 검증
 - [ ] **최종 평가:** `eval_one.py` 904문항 전체(`Ko-GSM8K`·`KMMLU`·`KoBEST-COPA`·`Ko-Judge`) + `Boxes` / `CRUXEval-O` / (`HumanEval+`·`MBPP+`) 비교
 - [ ] **후속 과제:** `Qwen3.5-9B` 하이브리드(`Gated DeltaNet 24 + Full 8`) 이식 시 `KV + Recurrent State` 병렬 캐싱 실험
+
+
+## 4탄 (완료) · `5.15B` Recurloop 업사이클링 독립 검증
+
+> **논문:** *Recurloop Transformer* (`arXiv:2612.03907`, 2026-12)  
+> **목표:** 외부 대형 교사 없이 자체 경량화 백본(`orthia/qwen2.5-5.15b-soup2575`, BF16 `5.149B`)에 **비대칭 2-Stream 가로 피드백(`h_{t-1} → t`) + Core 수직 루프(`T=2`) + Parallel KV 캐싱**을 이식하여, `From-Scratch` 논문 효과가 **사전학습 모델 업사이클링(Freeze + `0.81%` 래퍼)**에서도 재현되는지 검증  
+> **환경:** Colab A100 High-RAM (80GB) · 신규 파라미터 **`41.76M (0.81%)`** FP32 Master Weights
+
+### 1. 한 줄 결론
+**`Parallel KV` 효율(`K=2`: `K=1` 대비 `91~104%` 속도)과 수리 추론 선택성(`MATH`에 이득 `87.5%` 집중)은 재현됐으나, Freeze `5.15B` 소규모 SFT/GRPO 업사이클링에서는 원본(`60.0%`)과 `5.15B-grpo`(`62.0%`)를 넘지 못했고 `K=2 vs K=1`의 유의미한 우위도 확인되지 않음 (`McNemar p=0.6875`).** → 논문의 대규모 정확도 도약은 *전체 가중치 From-Scratch(130B tokens) 공조 학습*이 핵심 전제임을 실증.
+
+### 2. 아키텍처 & Step 0 단위 테스트 (All PASS)
+- **모델 선정:** `Qwen3.5-9B`(Gated DeltaNet 24L + Full 8L 하이브리드, ViT/MTP 포함)는 Recurrent State 분리·4층 블록 제약 때문에 후속 과제로 보류하고, 논문 수식과 1:1 매칭되는 **28층 순수 Dense `5.15B`(`soup2575`)** 선택
+- **분할:** `Prelude (0..9, 10L)` / `Core (10..17, 8L)` / `Coda (18..27, 10L)`
+- **입력 2-Stream (`Augmented`):** `b_t = [e_t, e_t + 0.3 · tanh(γ_fb) · s(e_t) · RMSNorm((U · h_{t-1}) ⊙ σ(G · RMSNorm(e_t)))]` (`U, G` 랜덤, `γ_fb=0` → Step 0 항등 + Step 1 live gradient)
+- **Dynamic HC (`n=2`):** 매 Attn/FFN 서브레이어 래핑 (`H_pre=[0.5, 0.5]`, `H_post=[1, 1]`, `H_res=I_2`, `s_*=0`)
+- **수직 루프 (`T=2`):** Parcae 채널 감쇠 `D_θ` + GLM-5.4식 잔차 게이트 `tanh(β_r)` (`β_r=0`)
+- **검증:** `Pass1/2 max diff = 0.00000`, `Loss diff = 0.000000`, `NaN = False`, `Future→Past / Cross-doc / Doc reset leak = 0.000000`, `Peak VRAM = 11.68 GB`
+- **Parallel KV 등가성 (`K=3`):** `T=1` / `T=2` 모두 `top1_match = 100.0%`
+
+### 3. 전체 실험 결과 (`Ko-GSM8K` 200문항, `eval_one.py` 동일 프롬프트·파서 기준)
+
+| 단계 / 모델 | 조건 | `Ko-GSM8K` | `trunc` *(768)* | `avg_toks` | `tps` *(K=1 대비)* | 비고 |
+|---|---|---:|---:|---:|---:|---|
+| `Qwen2.5-7B-Instruct` *(1탄)* | 원본 | `70.50%` | — | — | — | 상한선 참고 |
+| `5.15B-grpo` *(1탄)* | RLVR | `62.00%` | — | — | — | 기존 최고 |
+| **`soup2575` BF16** | **기준선** | **`60.00%`** | **`3`** | `280.4` | — | AWQ 기준 `57.0%` |
+| `1A_fp32_lam0` (`T=1`, K=1/2/3) | Step 1.5 SFT (`<<..>>` 포함) | `41.0 / 43.0 / 41.0%` | `30 / 19 / 23` | `235.4 / 204.6 / 215.4` | `118.0 / 107.9 (91.4%) / 97.8` | `MATH ΔCE=+0.0259` |
+| `1C_fp32_lam0` (`T=2`, K=1/2/3) | Step 1.5 SFT (`<<..>>` 포함) | `41.5 / 38.5 / 40.0%` | `19 / 20 / 17` | `195.5 / 196.7 / 187.0` | `83.7 / 80.1 (95.7%) / 64.5` | `MATH ΔCE=+0.0012` |
+| `s2_ctrl_lora` (`r=16`, `29.4M`) | Stage 2-A Clean RFT | `56.50%` | `1` | `274.3` | `303.5` | 동일 데이터 대조군 |
+| `s2a_rec_t1_freeze` (`K=1/2/3`) | Stage 2-A Clean RFT | `55.0 / 55.0 / 56.0%` | `3 / 4 / 6` | `278.1 / 282.2 / 289.9` | `174.6 / 161.9 (92.7%) / 135.2` | `tanh(g_fb)=-0.1196` |
+| `s2b_ctrl_lora_grpo` (`r=16`) | Stage 2-B GRPO (40 steps) | `59.00%` | `1` | `280.0` | `309.6` | `kl=0.0015`, `skip=60/160` |
+| `s2b_rec_t1_grpo` (`K=1 / K=2`) | Stage 2-B Zero-init GRPO | `61.50% / 54.50%` | `4 / 5` | `290.2 / 285.7` | `175.6 / 171.8 (97.8%)` | `tanh(g_fb)=+0.0003` ⚠️ |
+| **`s2c_warm_rec_grpo` (`K=1 / K=2`)** | **Stage 2-C Warm-Start GRPO (50 steps)** | **`54.00% / 55.00%`** | `9 / 6` | `304.1 / 305.1` | `101.0 / 105.2 (104.2%)` | **`McNemar p=0.6875`** |
+
+> *Stage 2-C Paired 상세:* `exact_text_match=96/200`, `K=1만 맞음=2`, `K=2만 맞음=4`, `kl=0.0067`, `skip_q=95/200`, `tanh(g_fb): -0.1196 → -0.1180`, `s_pre: 0.0423 → 0.0418`, `s_res: 0.0274 → 0.0264`.
+
+### 4. 핵심 발견 및 실패 분석 (5가지)
+1. **BF16 반올림 박제 버그:** `γ_fb`를 `bfloat16`으로 선언 시 `0.08` 근처 최소 눈금(`~4.9e-4`) 벽에 걸려 Step 250 이후 `-0.0877` / `-0.0780`에 정지 → **FP32 Master Weights (`167MB`)**로 해결 (`ΔCE` 4배↑)
+2. **도메인 선택성 & Shortcut Competition:** `1A (T=1)`에서 가로 피드백 이득의 **`87.5%`가 `MATH`에 집중** (`KO +0.0011` / `CODE +0.0026` / **`MATH +0.0259`**, `KO`의 `23.5×`). 단, `T=2` 수직 루프를 동시 가동한 `1C`에서는 수직 루프가 `MATH CE`를 `-0.0820` 선점하며 가로 `MATH ΔCE`가 `+0.0012`(**`22배↓`**)로 위축됨
+3. **CE vs Exact Match 괴리 부검 (`60% → 43%`):** `kuotient/gsm8k-ko (train)`의 `<<계산>>` + `####` 초압축 번역투가 `soup2575`의 32B-KD 줄별 풀이를 덮어써 회귀 5/5 동일 패턴(누락·오산·무한반복) 유발 → On-Policy `vLLM pass@4` RFT(`2,943/4,000`, `<<..>>` 0%)로 `43% → 56%` 복구
+4. **On-Policy `CE=0.18` 역설:** 자기 생성 RFT는 Step 0 `MATH val CE = 0.1816`으로 이미 너무 쉬워서 `MATH ΔCE`가 `+0.0259 → +0.0005`(**`52배↓`**)로 소멸하고, `ctrl_lora (56.5%)`·`rec (55~56%)` 모두 원본(`60.0%`) 미달
+5. **GRPO 배선 저항 & Greedy 나비효과:**
+   - **Zero-init 직결 (`s2b`):** 랜덤 `U` 노이즈 때문에 `tanh(g_fb)`가 `+0.0003`(`0.009%`)에 갇힘. 이 상태에서 `batch=32` 전체(`61.5 vs 54.5%`) vs `batch=16` 앞 64문항(`62.5 vs 67.2%`, `exact_match=31/64`)이 반대로 뒤집혀 미세 섭동에 의한 Greedy 나비효과 확인
+   - **Warm-Start (`s2c`):** 밸브가 열린 상태(`-0.1196`) + `kl_beta=0.005`에서도 `tanh(g_fb)`가 `-0.1180`으로 소폭 축소되고 `K=2 vs K=1`은 `4 vs 2 (p=0.6875)`로 유의차 없음
+
+### 5. Tier 1 기준선 및 평가 재현 기록
+- `soup2575` / `5.15B-grpo` CoT 없는 Direct 기준선: `Boxes upd 34.03% / 35.71%` (`2-3회: 7.28% / 8.61%`), `CRUXEval-O Direct 34.00% / 34.00%`
+- Step 1 `ctrl_lora`의 `CRUXEval-O = 0.50%`는 `padding_side='right'` 평가 버그로 확인·수정 완료
+- `Boxes-0` 오답 8건 전부 `'nothing'` 편향, `CRUXEval-O` 오답 중 따옴표 누락 포맷 드리프트 확인
+
+### 6. 향후 방향
+- Freeze 소규모 업사이클링 대신 **`0.5B~1.5B`급 From-Scratch / Full-FT CPT** 또는 **`T=2` 수직 루프(Frozen에서도 `MATH CE -0.082` 확인) + Backbone LoRA/Full-FT**로 재도전 시 논문 효과의 본격 재현 가능성 기대
+- *(후속 확장: `Qwen3.5-9B` 하이브리드 `KV + DeltaNet State` 병렬 캐싱 실험)*
