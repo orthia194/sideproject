@@ -143,5 +143,7 @@
 - `Boxes-0` 오답 8건 전부 `'nothing'` 편향, `CRUXEval-O` 오답 중 따옴표 누락 포맷 드리프트 확인
 
 ### 6. 향후 방향
-- Freeze 소규모 업사이클링 대신 **`0.5B~1.5B`급 From-Scratch / Full-FT CPT** 또는 **`T=2` 수직 루프(Frozen에서도 `MATH CE -0.082` 확인) + Backbone LoRA/Full-FT**로 재도전 시 논문 효과의 본격 재현 가능성 기대
-- *(후속 확장: `Qwen3.5-9B` 하이브리드 `KV + DeltaNet State` 병렬 캐싱 실험)*
+- **체급 교체보다 학습 방식이 핵심:** `Qwen2.5-3B`/`7B`로 크기만 바꿔도 `Freeze + 소규모 SFT/GRPO`에서는 이미 굳어진 `K=1` 회로를 꺾기 어려운 한계가 동일 → 핵심 변수는 **파라미터 체급이 아니라 전체 가중치 공조 학습 여부**
+- **원문 Recurloop(가로+세로) 본격 재현 트랙:** A100 80GB에서 전체 가중치를 열 수 있는 **`0.5B~3B`급 Full-FT CPT** 또는 **`0.5B~1.5B`급 From-Scratch**로 `Pass 1 → Pass 2` 공조 학습 진행 *(기존 `130B tokens` 원문 조건에 근접하게 접근)*
+- **사전학습 모델 업사이클링 실용 트랙:** Frozen에서도 `MATH CE -0.0820` 효과를 실측한 **`T=2` 수직 Core 루프(`GLM-5.4`식 잔차 게이트 `β_r`) + Backbone LoRA/Full-FT (+ RLVR)**에 집중 *(추후 가로 피드백 병합 시 Shortcut Competition 방지를 위해 `T=1` 선행 → `T=2` 순차 오픈)*
+- **후속 아키텍처 확장:** `Qwen3.5-9B` 하이브리드(`Gated DeltaNet 24L + Full 8L`) 이식 시 **`Parallel KV + Recurrent State(S, conv1d)` 병렬 캐싱** 및 DeltaNet vs Recurloop 수평 피드백 중복·시너지 검증
