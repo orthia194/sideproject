@@ -1,3 +1,5 @@
+<details>
+<summary><b>중간점검</b></summary>
 ## 4탄 (진행 중) · `5.15B` Recurloop 업사이클링 — 중간 점검
 
 > **논문:** *Recurloop Transformer* (`arXiv:2612.03907`, 2026-12)  
@@ -89,7 +91,7 @@
 - [ ] **Stage 2-B (예정):** `T=2` 수직 루프 순차 오픈(Shortcut Competition 차단 커리큘럼) → **GRPO (RLVR)** 결합으로 `5.15B-grpo (62.0%)` 돌파 검증
 - [ ] **최종 평가:** `eval_one.py` 904문항 전체(`Ko-GSM8K`·`KMMLU`·`KoBEST-COPA`·`Ko-Judge`) + `Boxes` / `CRUXEval-O` / (`HumanEval+`·`MBPP+`) 비교
 - [ ] **후속 과제:** `Qwen3.5-9B` 하이브리드(`Gated DeltaNet 24 + Full 8`) 이식 시 `KV + Recurrent State` 병렬 캐싱 실험
-
+</details>
 
 ## 4탄 (완료) · `5.15B` Recurloop 업사이클링 독립 검증
 
