@@ -1,0 +1,277 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{natbib}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true, linkcolor=blue!60!black, citecolor=blue!60!black, urlcolor=blue!60!black}
+
+\title{\textbf{Double Shortcut Competition and Decoupled SVD Merging\\in Post-Hoc Recurloop Upcycling}}
+
+\author{
+  \textbf{Inseong Hwang} \\
+  Independent Researcher \\
+  Seoul, South Korea \\
+  \texttt{qscxza1231@domain.com} \quad|\quad \href{https://github.com/orthia194/sideproject}{\texttt{github.com/orthia194/sideproject}} \\
+  \small Artifacts: \texttt{orthia/recurloop-paper-artifacts} (Hugging Face)
+}
+
+\date{January 2027}
+
+\begin{document}
+\setlength{\emergencystretch}{2em}
+\maketitle
+
+\begin{abstract}
+The Recurloop Transformer \citep{feng2026recurloop} unifies vertical depth loops and horizontal cross-token feedback via asymmetric two-stream multiplexing, achieving substantial gains when pretrained from scratch on 130B tokens (113M--1.3B parameters). Whether these mechanisms transfer to \emph{post-hoc upcycling} of already pretrained large language models (LLMs) remains unexplored. We conduct a controlled empirical study upcycling two 28-layer dense models with matched residual width ($d=3584$)---a width-pruned distilled model (\texttt{5.15B}) and its unpruned counterpart (\texttt{Qwen2.5-7B-Instruct})---adding an FP32 identity-preserving Recurloop wrapper (41.76M parameters, 0.81\% of 5.15B). Our investigation yields four findings. First, horizontal cross-token feedback ($h_{t-1}\!\rightarrow\!t$) suffers from \emph{double shortcut competition}: it is suppressed $2.3$--$3.6\times$ by concurrent vertical depth loops ($T=2$) across both models, and by over $170$--$227\times$ when concurrent backbone LoRA adaptation is enabled, causing test-time $K=2$ versus $K=1$ accuracy gains to vanish ($p=0.79$--$1.00$). Second, we uncover a systematic task trade-off: $T=2$ vertical looping improves short-horizon code execution prediction (CRUXEval-O, $n=800$) across all five $T=2$ configurations ($35.12\%\rightarrow 36.75$--$37.25\%$) while increasing truncation on long-horizon chain-of-thought math. Third, principal-angle analysis of separately trained horizontal ($\mathrm{LoRA}_H$) and vertical ($\mathrm{LoRA}_V$) adapters reveals that axis-specific divergence concentrates sharply in the Prelude layers (layers 0--9, $\cos=0.8424$, 43.88\% orthogonal energy) and attention \texttt{Q/K} projections, converging monotonically toward the Coda (layers 18--27, $\cos=0.9533$). Fourth, while joint training (\texttt{p2\_joint}) appears superior at $n=200$ screening ($63.5\%$ vs.\ $62.0\%$ on GSM8K-Ko), full-scale evaluation ($n=1{,}319$) reverses this ranking: decoupled training followed by exact QR-SVD \textsc{KnOTS-TIES} merging, grafting an opened frozen-backbone horizontal bridge, and 100-step shortcut-free healing (\texttt{heal\_s100}) achieves the highest GSM8K-Ko accuracy among all seven adapted models ($61.87\%$ at $K=2$, $61.79\%$ at $K=1$; $+1.82$ pp over \texttt{p2\_joint\_k1}, truncation $35\rightarrow 25$, McNemar $p=0.0932$) and second-highest CRUXEval-O ($37.00\%$). We transparently document marginal significance, single-seed/single-family constraints, format-contamination pitfalls, and truncation-floor limitations, releasing reproducible checksums and evaluation manifests.
+\end{abstract}
+
+% =========================================================
+\section{Introduction}
+% =========================================================
+Scaling autoregressive transformers typically increases parameter count, data, and compute simultaneously. Superposition architectures instead reuse shared parameters across two orthogonal dimensions: \emph{vertical depth loops} iterate a shared block multiple times per token, and \emph{horizontal cross-token loops} feed the previous position's final hidden state into the current token. The Recurloop Transformer \citep{feng2026recurloop} combines both via gated RMS-rescaled feedback, asymmetric two-stream multiplexing with Dynamic Hyper-Connections \citep{zhu2024hc}, a $7{:}1$ periodic multi-pass schedule ($K\in\{2,3\}$ with Pass~1 unsupervised), and Parallel KV caching, demonstrating strong reasoning and state-tracking performance from scratch across 113M--1.3B parameters.
+
+A critical practical question is whether this dual-axis recurrence can be grafted onto \emph{existing pretrained LLMs} under modest single-GPU compute budgets (\emph{post-hoc upcycling}), avoiding trillion-token pretraining. Unlike from-scratch training—where both passes co-evolve before a single-pass optimum forms—pretrained models already encode strong $K=1$, $T=1$ circuits.
+
+In this work, we rigorously investigate post-hoc Recurloop upcycling across two matched 28-layer dense architectures (\texttt{5.15B} width-pruned distilled model and official \texttt{Qwen2.5-7B-Instruct} \citep{yang2024qwen25}). Our contributions are:
+\begin{itemize}
+    \item \textbf{Identity-preserving upcycling wrapper \& Parallel KV engine:} We construct an FP32-master-weight Recurloop wrapper with zero-diff Step~0 identity, zero cross-document/causal leakage, and exact Parallel KV caching (100.0\% top-1 equivalence vs.\ uncached forward, 83.4--88.1\% fixed-length $K=2/K=1$ throughput).
+    \item \textbf{Empirical failure taxonomy \& double shortcut competition:} Through a diagnostic pilot and a controlled $2\times 2$ study (\{\texttt{5.15B}, \texttt{7B}\}$\times$\{$T=1, T=2$\}), we isolate five practical failure modes—including BF16 gate underflow, translation-artifact contamination, and the on-policy RFT paradox—and show that horizontal feedback is suppressed both by $T=2$ vertical loops ($2.3$--$3.6\times$) and by concurrent LoRA adaptation ($172$--$227\times$).
+    \item \textbf{Subspace geometry of dual-axis LoRA:} We quantify exact Frobenius cosine similarity and principal angles between decoupled horizontal ($\mathrm{LoRA}_H$) and vertical ($\mathrm{LoRA}_V$) updates across all 28 layers, showing that divergence localizes to Prelude \texttt{Q/K} attention routing rather than deeper Coda or FFN layers.
+    \item \textbf{Decoupled \textsc{KnOTS-TIES} merging with bridge grafting and large-scale reversal:} We propose combining decoupled $\mathrm{LoRA}_H$ and $\mathrm{LoRA}_V$ via exact thin QR-SVD \textsc{KnOTS-TIES} \citep{stoica2024knots}, grafting an opened frozen-backbone horizontal bridge, and applying shortcut-free post-merge healing. On full GSM8K-Ko ($n=1{,}319$) and CRUXEval-O ($n=800$), this reverses the $n=200$ screening ranking, topping all fine-tuned variants on GSM8K-Ko ($61.87\%$) while retaining CRUXEval-O execution gains ($37.00\%$).
+\end{itemize}
+
+% =========================================================
+\section{Background and Related Work}
+% =========================================================
+\paragraph{Recurloop Transformer.}
+\citet{feng2026recurloop} partition a transformer into Prelude, Core, and Coda blocks, iterating the Core $T$ times per position (vertical loop). At token $t$, pass $k\ge 2$ receives the previous token's final normalized state $h_{t-1}^{(k-1)}$ via a gated, RMS-rescaled feedback vector:
+\begin{equation}
+    g_t = \sigma\!\left(G\,\mathrm{RMSNorm}(e_t)\right), \qquad
+    a_t = s(e_t)\,\mathrm{RMSNorm}\!\left((U h_{t-1}) \odot g_t\right),
+    \label{eq:feedback}
+\end{equation}
+where $s(e_t)$ is the detached RMS norm of token embedding $e_t$. In the \emph{Augmented} two-stream layout, the input is $b_t = [e_t,\, e_t + \alpha a_t]$ with fixed $\alpha=0.3$ (Pass~1 and document boundaries use $[e_t, e_t]$). Sublayers are wrapped by 2-stream Dynamic Hyper-Connections \citep{zhu2024hc}, dynamically mixing stream reads, writes, and residual routing. Training uses a $7{:}1$ periodic schedule ($7\times K=2$, $1\times K=3$) with loss only on passes $k\ge 2$ ($\mathcal{L} = \frac{1}{K-1}\sum_{k=2}^K \mathcal{L}_k$).
+
+\paragraph{LoRA and SVD-Based Model Merging.}
+LoRA \citep{hu2022lora} adapts pretrained weights via low-rank updates $\Delta W = \frac{\alpha}{r} B A$. Combining specialized adapters without interference motivates TIES-Merging \citep{yadav2023ties} (magnitude trimming, sign election, disjoint mean). Recognizing that independently trained LoRA factors lack basis alignment, \textsc{KnOTS} \citep{stoica2024knots} applies joint SVD across horizontally concatenated task updates to align them in a shared basis before applying merging operators such as TIES. Our work adapts \textsc{KnOTS-TIES} to merge two \emph{mechanistically distinct recurrence axes} trained on the same task distribution, leveraging exact thin QR-SVD in factor space.
+
+% =========================================================
+\section{Upcycling Architecture and Protocol}
+% =========================================================
+\paragraph{Backbones and Partitioning.}
+We evaluate two 28-layer dense Qwen2.5 models sharing identical depth, hidden dimension ($d=3584$), and KV head count ($n_{\text{kv}}=4$): (1) \texttt{5.15B} (\texttt{orthia/\allowbreak qwen2.5-5.15b-\allowbreak soup2575}, 5.149B, width-only pruned and two-stage distilled with intermediate FFN width $10{,}752$) and (2) official \texttt{Qwen2.5-7B-Instruct} (7.62B). Both are partitioned into Prelude (layers 0--9, 10L), Core (layers 10--17, 8L), and Coda (layers 18--27, 10L).
+
+\paragraph{Identity-Preserving Initialization with Live Gradients.}
+Naive zero-initialization of all new parameters creates dead gradients ($\partial\mathcal{L}/\partial U = \partial\mathcal{L}/\partial G = 0$). We instead initialize $U, G$ randomly ($\mathcal{N}(0, 0.02^2)$), $G$ bias to $0$, and introduce a scalar gate $\gamma_{\text{fb}}$ initialized to $0$:
+\begin{equation}
+    b_t = \left[e_t,\; e_t + 0.3\tanh(\gamma_{\text{fb}})\,a_t\right].
+\end{equation}
+Each Attention and MLP sublayer is wrapped in a 2-stream Dynamic HC module initialized to static identity ($H_{\text{pre}}=[0.5, 0.5]$, $H_{\text{post}}=[1, 1]$, $H_{\text{res}}=I_2$) with random dynamic projection ($\mathcal{N}(0, 0.01^2)$) scaled by learnable scalars $s_{\text{pre}}=s_{\text{post}}=s_{\text{res}}=0$. For vertical loops ($r \ge 1$ in $1\ldots T-1$), we apply channel-wise decay $D_\theta$ (init $\mathbf{1}$), Prelude injection $J_\theta$ ($\mathcal{N}(0, 0.01^2)$), and residual gating $\beta_r$ (init $\mathbf{0}$):
+\begin{equation}
+    H^{(r)} = H^{(r-1)} + \tanh(\beta_r) \odot \left(\mathrm{Core}(D_\theta \odot H^{(r-1)} + J_\theta(X_{\text{pre}})) - H^{(r-1)}\right).
+\end{equation}
+Streams are averaged ($0.5(b_0+b_1)$) before the final RMSNorm and \texttt{lm\_head}. At Step~0, this yields bit-exact identity against the pretrained backbone ($\max|\Delta\text{logit}|=0.00000$, $|\Delta\mathcal{L}|=0.000000$) while guaranteeing nonzero gradients into $\gamma_{\text{fb}}$, $\beta_r$, and $s_*$ on Step~1 (Appendix~\ref{app:unit}). All new parameters (41.75M at $T=1$; 41.76M at $T=2$) are stored as \textbf{FP32 master weights} (167 MB).
+
+\paragraph{Datasets and Zero-Leakage Protocol (Phase~0).}
+We freeze a clean training set (\texttt{phase0\_train.\allowbreak jsonl}, 6{,}000 rows, SHA256 \texttt{6f9e14e99756f2fc}; 5{,}829 tokenized at $\text{max\_len}=1024$: 3{,}459 math, 2{,}370 Korean QA) combining \texttt{ChuGyouk/AI-MO-NuminaMath-CoT-Ko} (\texttt{problem\_ko}/\texttt{solution\_ko}) and \texttt{orthia/qwen2.5-3.66b-kd-ko-dataset-v2}. We explicitly exclude \texttt{gsm8k}-sourced rows (86), translation-calculator markers \texttt{<{}<...>{}>}/\texttt{\#\#\#\#} (336), items missing \texttt{\textbackslash boxed\{\}} (291), and any normalized prefix match against GSM8K-Ko test (0 duplicates). A held-out validation set (\texttt{phase0\_val.jsonl}, SHA256 \texttt{4d086efae160023c}) provides 148 math and 148 Korean examples.
+
+\paragraph{Evaluation Suite and Statistics.}
+All prompts use Qwen2.5 ChatML formatting (\texttt{enable\_\allowbreak thinking=False}), greedy decoding, and unified stop tokens (\texttt{eos}, \texttt{<|im\_end|>}). We evaluate: (1) \textbf{GSM8K-Ko} \citep{cobbe2021gsm8k} (\texttt{kuotient/gsm8k-ko} test, $n=1{,}319$, \texttt{max\_new\_tokens=768}), (2) \textbf{CRUXEval-O Direct} \citep{gu2024cruxeval} (scratchpad-free Python output prediction, $n=800$, \texttt{max\_new\_tokens=32}), and (3) \textbf{HRM8K-KSM} \citep{ko2025hrm8k} (native Korean exam math, fixed subset $n=500$, seed 42, \texttt{max\_new\_tokens=768}). Screening uses fixed 200-item subsets. Phase~3 reports 10{,}000-resample bootstrap 95\% CIs and exact two-sided McNemar $p$-values.
+
+% =========================================================
+\section{Diagnostic Pilot and Failure Taxonomy (\texttt{5.15B})}
+% =========================================================
+Prior to the controlled Phase~1--3 matrix, pilot runs on \texttt{5.15B} (baseline BF16 GSM8K-Ko $n=200$: $60.00\%$, trunc=3, avg=280.4 tokens; baseline CRUXEval-O $n=200$: $34.00\%$) exposed five critical pitfalls summarized in Table~\ref{tab:pilot}.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{p{0.21\textwidth}p{0.38\textwidth}p{0.35\textwidth}}
+\toprule
+Failure Mode & Empirical Signature & Resolution / Takeaway \\
+\midrule
+BF16 gate underflow & $\tanh(\gamma_{\text{fb}})$ stalled at $-0.0877$/$-0.0780$ after Step~250 ($\text{lr}<2.2\times 10^{-4}$, ULP $\approx 4.9\times 10^{-4}$) & FP32 master weights (167 MB); $\Delta\mathrm{CE}$ jumped $4\times$ ($+0.0024\rightarrow +0.0097$) \\
+Right-padding eval bug & Step~1 \texttt{ctrl\_lora} CRUXEval-O collapsed to $0.50\%$ & Enforce \texttt{padding\_side='left'} \\
+\texttt{<{}<...>{}>} style pollution & \texttt{kuotient/gsm8k-ko} train cut MATH CE ($1.045\rightarrow 0.502$) yet dropped GSM8K $60.0\%\rightarrow 41$--$43\%$ (trunc $3\rightarrow 19$--$30$) & 5/5 audited regressions mimicked terse \texttt{<{}<..>{}>} loops; clean RFT recovered $55$--$56\%$ \\
+On-policy RFT paradox & Self-generated RFT had Step~0 MATH CE $=0.1816$; $\Delta\mathrm{CE}$ collapsed $52\times$ ($+0.0259\rightarrow +0.0005$) & Need off-policy challenging math (\texttt{NuminaMath-CoT-Ko}) \\
+Frozen GRPO resistance & Zero-init GRPO trapped $\tanh(\gamma_{\text{fb}})=+0.0003$ (greedy tie flips: $61.5/54.5\%$ vs.\ $62.5/67.2\%$); Warm-start drifted $-0.1196\rightarrow -0.1180$ ($p=0.6875$) & Unlocking backbone capacity (LoRA) is required \\
+\bottomrule
+\end{tabular}
+\caption{Pilot failure modes diagnosed on \texttt{5.15B} prior to Phase~0 data freezing. Note: Step~1.5's horizontal gain concentrated in MATH ($\Delta\mathrm{CE}=+0.0259$ vs.\ KO $+0.0011$, CODE $+0.0026$), motivating our Phase~1 domain-uncertainty check.}
+\label{tab:pilot}
+\end{table}
+
+% =========================================================
+\section{Phase 1: Controlled $2\times 2$ Replication (\texttt{5.15B} vs.\ \texttt{7B})}
+% =========================================================
+To separate pruning effects from structural upcycling behavior, we train all four cells of $\{\texttt{5.15B}, \texttt{Qwen2.5-7B-Instruct}\} \times \{T=1, T=2\}$ under identical frozen-backbone settings (\texttt{phase0\_train}, 364 steps, eff.\ batch 16, $\mathrm{lr}=8\times 10^{-4}$, $\mathrm{wd}=0$, $\lambda_{p1}=0$, seed 42).
+
+\begin{table*}[t]
+\centering
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l|cc|cc|ccc|cc|c}
+\toprule
+Run & $\Delta_{\text{MATH}}$ & $\Delta_{\text{KO}}$ & $s_{\text{pre}}$ & $s_{\text{res}}$ & GSM8K $K{=}1$ & $K{=}2$ & Trunc ($1\!\!\rightarrow\!\!2$) & CRUX $K{=}1$ & $K{=}2$ & $p_{\text{McN}}$ \\
+\midrule
+\texttt{5b} Base & \multicolumn{2}{c|}{(0.681 / 0.972)} & -- & -- & 60.0 & -- & 3 & 34.0 & -- & -- \\
+\texttt{5b\_t1} ($T{=}1$) & +0.0042 & +0.0020 & 0.0703 & 0.0364 & 52.0 & 55.0 & $12\!\rightarrow\!6$ & 23.0 & 24.0 & 0.2863 \\
+\texttt{5b\_t2} ($T{=}2$) & +0.0018 & +0.0007 & 0.0313 & 0.0178 & 46.5 & 52.5 & $14\!\rightarrow\!7$ & 34.0 & 34.0 & \textbf{0.0428} \\
+\midrule
+\texttt{7b} Base & \multicolumn{2}{c|}{(0.731 / 1.230)} & -- & -- & 66.0 & -- & 1 & 36.5 & -- & -- \\
+\texttt{7b\_t1} ($T{=}1$) & +0.0068 & +0.0086 & 0.0742 & 0.0460 & 66.0 & 65.5 & $4\!\rightarrow\!3$ & 32.5 & 34.0 & 1.0000 \\
+\texttt{7b\_t2} ($T{=}2$) & +0.0027 & +0.0024 & 0.0377 & 0.0185 & 58.0 & 57.0 & $10\!\rightarrow\!4$ & 38.0 & \textbf{39.0} & 0.8601 \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Phase~1 controlled $2\times 2$ frozen-backbone upcycling ($n=200$ screening). $\Delta = \mathrm{CE}(K{=}1)-\mathrm{CE}(K{=}2)$ on held-out \texttt{phase0\_val}. Final $|\tanh(\gamma_{\text{fb}})|$: 0.1491 (\texttt{5b\_t1}), 0.1396 (\texttt{5b\_t2}), 0.1179 (\texttt{7b\_t1}), 0.1064 (\texttt{7b\_t2}); mean $|\tanh(\beta_r)|$: 0.0139 (\texttt{5b\_t2}), 0.0146 (\texttt{7b\_t2}).}
+\label{tab:phase1}
+\end{table*}
+
+Table~\ref{tab:phase1} establishes four cross-model regularities:
+\begin{enumerate}
+    \item \textbf{Shortcut competition is universal (not a pruning artifact).} Activating $T=2$ reduces $\Delta\mathrm{CE}(1{-}2)$ by $2.3\times$ (MATH) and $2.9\times$ (KO) on \texttt{5.15B}, and by $2.5\times$ (MATH) and $3.6\times$ (KO) on \texttt{7B}. Concurrently, Dynamic HC activity ($s_{\text{pre}}, s_{\text{res}}$) contracts by 49--60\% in both models.
+    \item \textbf{Vertical loops exhibit a task-horizon trade-off.} On both backbones, $T=2$ substantially outperforms $T=1$ on scratchpad-free execution (CRUXEval-O: $+10$--$11$ pp on \texttt{5.15B}, $+5$--$5.5$ pp on \texttt{7B} reaching $39.0\%$, exceeding Base $36.5\%$), while degrading long-horizon CoT GSM8K-Ko ($-5.5$ to $-8.0$ pp at $K=1$) and inflating truncations ($3\!\!\rightarrow\!\!14$, $1\!\!\rightarrow\!\!10$).
+    \item \textbf{$K=2$ halves runaway truncations.} Across all four runs, $K=2$ cuts GSM8K-Ko truncations from 40 to 20 total ($-50.0\%$), significantly rescuing \texttt{5b\_t2} ($46.5\%\rightarrow 52.5\%$, $9$ vs.\ $21$, McNemar $p=0.0428$), though still trailing \texttt{5b} Base ($60.0\%$).
+    \item \textbf{Domain selectivity follows initial uncertainty.} Whereas Korean-distilled \texttt{5.15B} (lower KO CE $0.972$) concentrated $\Delta\mathrm{CE}$ in MATH ($+0.0042$ vs.\ $+0.0020$), \texttt{7B} (higher KO CE $1.230$) exhibited larger horizontal gains in KO ($+0.0086$) than MATH ($+0.0068$). Fixed-length Parallel KV throughput (CRUXEval-O, 32 tokens) achieved $83.4$--$88.1\%$ of single-pass speed (Table~\ref{tab:phase1}), closely matching \citet{feng2026recurloop}'s reported 87--93\%.
+\end{enumerate}
+
+% =========================================================
+\section{Phase 2: Decoupled LoRA, Subspace Geometry, and \textsc{KnOTS-TIES} Merging}
+% =========================================================
+\subsection{Level-2 Shortcut Competition with Concurrent LoRA}
+On \texttt{Qwen2.5-7B-Instruct}, we train four matched LoRA ($r=16, \alpha=32$, all 7 linear modules, 40.37M params) variants with differential learning rates ($\mathrm{lr}_{\text{lora}}=2\times 10^{-4}$, $\mathrm{lr}_{\text{wrap}}=8\times 10^{-4}$, 364 steps): \texttt{p2\_noloop} (standard LoRA), \texttt{p2\_v\_only} ($T=2, K=1, \mathrm{LoRA}_V$), \texttt{p2\_h\_only} ($T=1, 7{:}1\ K\in\{2,3\}, \mathrm{LoRA}_H$), and \texttt{p2\_joint} ($T=2, 7{:}1\ K\in\{2,3\}, \mathrm{LoRA}_{\text{Joint}}$).
+
+Opening LoRA concurrently dramatically amplifies shortcut competition: \texttt{p2\_h\_only} achieves far lower Pass~1 loss (MATH $0.5055$, KO $0.8996$) than frozen \texttt{7b\_t1} ($0.5833, 1.0286$), starving $\mathrm{Bridge}_H$ down to $\tanh(\gamma_{\text{fb}})=-0.0125$ ($9.5\times$ smaller) and shrinking MATH $\Delta\mathrm{CE}$ from $+0.0068$ to $+0.00003$ (\textbf{$227\times$ collapse}; KO $+0.0086\rightarrow +0.00005$, \textbf{$172\times$}). Similarly, \texttt{p2\_joint} suppresses $\tanh(\gamma_{\text{fb}})$ to $-0.00971$ ($12.1\times$ smaller than \texttt{7b\_t1}) with MATH $\Delta\mathrm{CE}=0.00000$, while \texttt{p2\_v\_only} cuts $|\tanh(\beta_r)|$ from $0.0146$ to $0.00799$.
+
+\subsection{Layer-Wise Subspace Geometry ($\mathrm{LoRA}_H$ vs.\ $\mathrm{LoRA}_V$)}
+Using exact trace identities and reduced QR decompositions across all 196 adapted matrices, we compute Frobenius cosine similarity $\cos(\Delta W_H, \Delta W_V)$, principal-angle cosines between output ($\mathrm{col}(B)$) and input ($\mathrm{row}(A)$) subspaces, and orthogonal energy retention $\|\Delta W_H - Q_V Q_V^\top \Delta W_H\|_F / \|\Delta W_H\|_F$. Figure~\ref{fig:subspace} and Table~\ref{tab:subspace} reveal a crisp monotonic depth gradient: shared task adaptation dominates ($0.84$--$0.95$), yet axis-specific divergence concentrates immediately adjacent to $\mathrm{Bridge}_H$ in the Prelude (layers 0--9, $\cos=0.8424$, 43.88\% unique energy) and specifically inside attention routing (\texttt{k\_proj}: $0.8795$, \texttt{q\_proj}: $0.8883$) rather than FFN projections (\texttt{gate\_proj}: $0.9366$, \texttt{up\_proj}: $0.9255$).
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lccccc}
+\toprule
+Layer Region & $\cos(\Delta W_H,\Delta W_V)$ & Top-1 $\cos\theta_1$ (Out) & Mean $\cos\theta$ (Out) & Mean $\cos\theta$ (In) & $\mathrm{orth\_keep}$ \\
+\midrule
+Prelude [0--9] & \textbf{0.8424} & 0.9463 & \textbf{0.8553} & 0.9854 & \textbf{0.4388} \\
+Core [10--17]  & 0.9327 & 0.9747 & 0.9309 & 0.9935 & 0.3001 \\
+Coda [18--27]  & 0.9533 & 0.9878 & 0.9453 & 0.9947 & 0.2377 \\
+\bottomrule
+\end{tabular}
+\caption{Subspace overlap between decoupled $\mathrm{LoRA}_H$ and $\mathrm{LoRA}_V$ (\texttt{Qwen2.5-7B-Instruct}). Module means for $\cos(\Delta W_H,\Delta W_V)$: \texttt{k\_proj} 0.8795, \texttt{q\_proj} 0.8883, \texttt{down\_proj} 0.8940, \texttt{v\_proj} 0.9097, \texttt{o\_proj} 0.9209, \texttt{up\_proj} 0.9255, \texttt{gate\_proj} 0.9366.}
+\label{tab:subspace}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig1_subspace.pdf}
+\caption{Layer-wise subspace geometry comparing decoupled $\mathrm{LoRA}_H$ ($T{=}1, K{=}2{:}3$) and $\mathrm{LoRA}_V$ ($T{=}2, K{=}1$) on \texttt{Qwen2.5-7B-Instruct}. Shaded region marks the iterated Core (layers 10--17). Divergence peaks in the Prelude and converges monotonically toward the Coda.}
+\label{fig:subspace}
+\end{figure}
+
+\subsection{Exact Thin QR-SVD \textsc{KnOTS-TIES} Merging and Shortcut-Free Healing}
+For each linear layer, letting $s=\alpha/r$, we compute the exact joint SVD of $[\Delta W_H \mid \Delta W_V]$ without forming full matrices via reduced QR:
+\begin{equation}
+    Q_B R_B = \mathrm{qr}\!\left([s B_H \mid s B_V]\right), \quad
+    U_m \Sigma V^\top = \mathrm{svd}\!\left([R_{B,:r} A_H \mid R_{B,r:} A_V]\right), \quad
+    U = Q_B U_m.
+\end{equation}
+This recovers exact aligned coefficients $V_{H,c} = \Sigma V_{:,:d_{\text{in}}}^\top$, $V_{V,c} = \Sigma V_{:,d_{\text{in}}:}^\top$ (verified reconstruction error $<10^{-3}$), to which we apply TIES merging ($\text{density}=0.5$) \citep{yadav2023ties} to reconstruct $\Delta W_{\text{merged}} = U V_{\text{merged}}$. Wrapper assembly takes \texttt{Core}$_V$ ($D_\theta, J_\theta, \beta_r$) from \texttt{p2\_v\_only} and averages Dynamic HC ($0.5\,\mathrm{HC}_H + 0.5\,\mathrm{HC}_V$).
+
+We evaluate five 0-step merges ($n=200$): \texttt{linear} ($0.5\Delta W_H + 0.5\Delta W_V$), \texttt{ties}, \texttt{knots\_ties}, \texttt{orth\_svd} ($\Delta W_V + (I - Q_V Q_V^\top)\Delta W_H$), and \texttt{knots\_p1bridge} (grafting the opened frozen-backbone $\mathrm{Bridge}_H$ from \texttt{p1\_7b\_t1}, $\tanh\gamma_{\text{fb}}=-0.1178$, instead of starved \texttt{p2\_h\_only}). Every 0-step merge eliminates \texttt{p2\_v\_only}'s truncation spike ($13\rightarrow 3$--$9$), and \texttt{knots\_ties} attains the lowest held-out MATH CE across all experiments ($0.5048$, trunc=3 at $K=1$). Controlled comparison of \texttt{knots\_ties} vs.\ \texttt{knots\_p1bridge} (identical weights; bit-exact $K=1$: $61.0\%$, CRUX $39.0\%$) shows grafting the opened bridge initially introduces a minor CE mismatch ($\Delta\mathrm{CE}=-0.00034$ MATH, $-0.00027$ KO) while raising $K=2$ screening accuracy ($60.0\%\rightarrow 61.5\%$ GSM8K; $38.5\%\rightarrow 39.5\%$ CRUX).
+
+To align the grafted bridge \emph{without re-triggering double shortcut competition}, we perform \textbf{shortcut-free post-merge healing}: freezing both the merged backbone weights and \texttt{Core}$_V$ ($D_\theta, J_\theta, \beta_r$), we train only $\mathrm{Bridge}_H$ and Dynamic HC for 100 steps ($\mathrm{lr}=3\times 10^{-4}$, $7{:}1$ schedule, $\lambda_{p1}=0$). Table~\ref{tab:healing} shows smooth monotonic sign reversal on KO $\Delta\mathrm{CE}$ ($-0.00027\rightarrow +0.00029$) and elimination of the initial MATH penalty ($-0.00034\rightarrow 0.00000$), yielding our proposed model \texttt{heal\_s100}.
+
+\begin{table}[htbp]
+\centering
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{r|cccc|cccc}
+\toprule
+Step & MATH $K{=}1$ & $K{=}2$ & $K{=}3$ & $\Delta_{\text{MATH}}(1{-}2)$ & KO $K{=}1$ & $K{=}2$ & $K{=}3$ & $\Delta_{\text{KO}}(1{-}2)$ \\
+\midrule
+0   & 0.50479 & 0.50513 & 0.50505 & $-0.00034$ & 0.89913 & 0.89940 & 0.89952 & $-0.00027$ \\
+20  & 0.50532 & 0.50565 & 0.50555 & $-0.00033$ & 0.90002 & 0.90013 & 0.90036 & $-0.00011$ \\
+50  & 0.50531 & 0.50521 & 0.50521 & $+0.00010$ & 0.89955 & 0.89949 & 0.89963 & $+0.00006$ \\
+100 & 0.50517 & 0.50517 & 0.50520 & $+0.00000$ & 0.89972 & 0.89943 & 0.89964 & $\mathbf{+0.00029}$ \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Shortcut-free post-merge healing trajectory on \texttt{knots\_p1bridge} (merged backbone and \texttt{Core}$_V$ frozen).}
+\label{tab:healing}
+\end{table}
+
+% =========================================================
+\section{Phase 3: Full-Scale Evaluation and Rank Reversal}
+% =========================================================
+All eight final configurations have their LoRA deltas merged directly into base BF16 weights to remove PEFT overhead and are evaluated across 2{,}619 problems per model on length-sorted batches (\texttt{max\_length=1024}). Results appear in Table~\ref{tab:phase3_full}.
+
+\begin{table*}[t]
+\centering
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcc|ccc|cc|ccc}
+\toprule
+Model & $T$ & $K$ & GSM8K-Ko & Trunc & Toks & CRUX-O & GSM-TPS & HRM8K-KSM & Trunc & Toks \\
+\midrule
+\texttt{7b\_base} & 1 & 1 & 68.84 {\scriptsize[66.3,71.3]} & 5 & 277.3 & 35.12 {\scriptsize[31.8,38.5]} & 728.2 & 6.20 {\scriptsize[4.2,8.4]} & 339 & 719.4 \\
+\texttt{p2\_noloop} & 1 & 1 & 61.56 {\scriptsize[59.0,64.2]} & 15 & 264.1 & 36.00 {\scriptsize[32.6,39.3]} & 619.0 & 6.60 {\scriptsize[4.6,8.8]} & \textbf{233} & 627.5 \\
+\texttt{p2\_h\_only\_k2} & 1 & 2 & 60.88 {\scriptsize[58.3,63.5]} & 35 & 271.1 & 36.38 {\scriptsize[33.0,39.8]} & 113.4 & 6.20 {\scriptsize[4.2,8.4]} & 272 & 659.7 \\
+\texttt{p2\_v\_only} & 2 & 1 & 60.73 {\scriptsize[58.1,63.3]} & 26 & 273.8 & \textbf{37.25} {\scriptsize[33.9,40.6]} & 158.4 & 6.40 {\scriptsize[4.2,8.6]} & 283 & 660.8 \\
+\texttt{p2\_joint\_k1} & 2 & 1 & 60.05 {\scriptsize[57.5,62.6]} & 35 & 273.8 & 36.88 {\scriptsize[33.5,40.1]} & 144.2 & \textbf{7.00} {\scriptsize[4.8,9.4]} & 291 & 662.2 \\
+\texttt{p2\_joint\_k2} & 2 & 2 & 60.12 {\scriptsize[57.5,62.7]} & 33 & 273.2 & 36.75 {\scriptsize[33.4,40.1]} & 87.6 & 6.60 {\scriptsize[4.6,8.8]} & 270 & 659.3 \\
+\texttt{heal\_s100\_k1} & 2 & 1 & 61.79 {\scriptsize[59.2,64.4]} & 26 & 271.8 & 36.88 {\scriptsize[33.5,40.3]} & 153.3 & 6.40 {\scriptsize[4.2,8.6]} & 273 & 653.4 \\
+\texttt{heal\_s100\_k2} & 2 & 2 & \textbf{61.87} {\scriptsize[59.2,64.4]} & \textbf{25} & 273.8 & 37.00 {\scriptsize[33.6,40.4]} & 88.4 & 5.60 {\scriptsize[3.6,7.8]} & 283 & 660.7 \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Phase~3 full evaluation on \texttt{Qwen2.5-7B-Instruct} (all LoRA merged; GSM8K-Ko $n=1{,}319$, CRUXEval-O $n=800$, HRM8K-KSM $n=500$). Brackets show 10{,}000-sample bootstrap 95\% CIs. Bold highlights best \emph{adapted} model (or lowest non-base truncation). GSM-TPS reflects GSM8K-Ko decoding throughput (\texttt{7b\_base}/\texttt{p2\_noloop} use HF native cache, $B=64$; Recurloop uses eager PyTorch Parallel KV, $B=32$ for $K=1$, $B=16$ for $K=2$).}
+\label{tab:phase3_full}
+\end{table*}
+
+\paragraph{Complete $n=200 \rightarrow n=1{,}319$ Rank Reversal.}
+On the $n=200$ screening subset, \texttt{p2\_joint\_k1} appeared strongest ($63.5\%$ GSM8K-Ko, trunc=3, CRUX $40.0\%$) while \texttt{p2\_v\_only} trailed ($59.5\%$, trunc=13). At full scale ($n=1{,}319$), this ranking completely reverses: \texttt{p2\_joint\_k1} drops to last among adapted models ($60.05\%$, trunc=35), whereas \texttt{heal\_s100} rises to \textbf{first among all seven adapted models} at $61.87\%$ ($K=2$) and $61.79\%$ ($K=1$)---outperforming \texttt{p2\_joint\_k1} by $+1.82$ pp ($82$ vs.\ $106$ discordant items, McNemar $p=0.09319$), cutting truncations by $28.6\%$ ($35\rightarrow 25$), and slightly exceeding standard LoRA \texttt{p2\_noloop} ($61.56\%$). This stark reversal underscores the risk of relying on $n=200$ subsets for post-training ablations.
+
+\paragraph{Consistent Vertical-Loop Gain on Execution Tracking.}
+On CRUXEval-O ($n=800$), all five $T=2$ configurations ($36.75$--$37.25\%$) outperform every $T=1$/non-loop model (\texttt{7b\_base} $35.12\%$, \texttt{p2\_noloop} $36.00\%$, \texttt{p2\_h\_only\_k2} $36.38\%$). \texttt{p2\_v\_only} peaks at $37.25\%$ ($+2.13$ pp vs.\ \texttt{7b\_base}, $59$ vs.\ $42$, $p=0.11092$; vs.\ \texttt{p2\_noloop}, $27$ vs.\ $17$, $p=0.17417$), closely followed by \texttt{heal\_s100\_k2} at $37.00\%$ ($+1.88$ pp vs.\ Base, $60$ vs.\ $45$, $p=0.17156$).
+
+\paragraph{Inference $K=1$ vs.\ $K=2$ Parity.}
+At full scale, test-time horizontal iteration yields statistically negligible differences in both \texttt{p2\_joint} (GSM8K $60.05\%$ vs.\ $60.12\%$, $43$ vs.\ $44$, $p=1.000$; CRUX $36.88\%$ vs.\ $36.75\%$, $5$ vs.\ $4$, $p=1.000$) and \texttt{heal\_s100} (GSM8K $61.79\%$ vs.\ $61.87\%$; CRUX $36.88\%$ vs.\ $37.00\%$). Practically, \texttt{heal\_s100\_k1} retains nearly all gains at $1.73\times$ higher throughput than $K=2$ ($153.3$ vs.\ $88.4$ tok/s, noting $B=32$ vs.\ $B=16$).
+
+\paragraph{SFT Distribution Shift and HRM8K-KSM Truncation Floor.}
+All \texttt{NuminaMath-CoT-Ko}-adapted models score below \texttt{7b\_base} ($68.84\%$) on grade-school GSM8K-Ko (\texttt{p2\_noloop} $-7.28$ pp, \texttt{p2\_joint\_k1} $-8.79$ pp, $p<10^{-5}$), reflecting distribution shift toward contest-style proofs; thus \texttt{p2\_noloop} is the proper controlled baseline for architectural comparisons. On HRM8K-KSM ($n=500$), \texttt{max\_new\_tokens=768} truncates 67.8\% of \texttt{7b\_base} outputs (339/500, avg=719.4 tokens), creating a floor effect where all models cluster at $5.6$--$7.0\%$ ($p=0.21$--$0.87$). Notably, every SFT model reduces truncation relative to Base (\texttt{p2\_noloop}: $339\rightarrow 233$), and \texttt{p2\_joint\_k1} achieves the highest raw score ($7.00\%$).
+
+% =========================================================
+\section{Limitations and Future Work}
+% =========================================================
+We highlight five explicit limitations: (1) \textbf{Marginal statistical power:} Although \texttt{heal\_s100\_k2} outperforms \texttt{p2\_joint\_k1} on GSM8K-Ko ($+1.82$ pp, $p=0.0932$) and all $T=2$ models surpass \texttt{7b\_base} on CRUXEval-O ($p=0.11$--$0.17$), these pairwise tests do not cross strict $\alpha=0.05$ thresholds. (2) \textbf{Single model family and seed:} Controlled Phase~2--3 experiments cover \texttt{Qwen2.5-7B-Instruct} at \texttt{seed=42}; multi-seed variance and non-Qwen families (e.g., Llama, Qwen3) remain to be tested. (3) \textbf{Data shift and minor noise:} Upstream \texttt{synthetic\_math} solutions in \texttt{NuminaMath-CoT-Ko} contain occasional arithmetic slips and shift grade-school GSM8K-Ko down by $\sim 7$ pp. (4) \textbf{HRM8K-KSM token budget:} A 768-token cap prevents meaningful resolution on native Korean competition math; evaluation at 2{,}048 tokens is needed. (5) \textbf{Inference engine parity:} Our eager PyTorch Parallel KV engine is $\sim 4\times$ slower than HF native cache; custom fused kernels are required for deployment parity. Future work should test \emph{full-parameter continual pretraining} on 0.5B--3B models (where horizontal feedback is not starved by low-rank shortcuts) and extend Parallel KV to hybrid linear/full-attention backbones requiring parallel recurrent-state caching.
+
+% =========================================================
+\section{Conclusion}
+% =========================================================
+We presented a systematic, fully logged empirical study of post-hoc Recurloop upcycling across \texttt{5.15B} and \texttt{Qwen2.5-7B-Instruct}. We showed that horizontal cross-token feedback faces universal \emph{double shortcut competition} from both vertical depth loops and concurrent LoRA updates, collapsing test-time $K=2$ gains to near zero, while vertical $T=2$ looping consistently aids scratchpad-free execution tracking. Crucially, scaling evaluation from $n=200$ to $n=1{,}319$ reversed the apparent superiority of joint training: decoupled LoRA training, exact QR-SVD \textsc{KnOTS-TIES} merging, opened-bridge grafting, and 100-step shortcut-free healing (\texttt{heal\_s100}) achieved the strongest overall balance across GSM8K-Ko and CRUXEval-O among all adapted models. We hope our failure taxonomy, subspace diagnostics, and transparent statistical reporting guide future research on retrofitting recursive computation into pretrained language models.
+
+\appendix
+\section{Reproducibility and Artifact Manifest}
+\label{app:unit}
+All datasets, scripts, checkpoints, raw per-item boolean outputs, and summary tables are archived in \texttt{orthia/recurloop-paper-artifacts} (Hugging Face dataset repo).
+\begin{itemize}
+    \item \textbf{Data checksums:} \texttt{phase0\_train.jsonl} SHA256 \texttt{6f9e14e99756f2fc}; \texttt{phase0\_val.jsonl} SHA256 \texttt{4d086efae160023c}.
+    \item \textbf{Step~0 wrapper checks (\texttt{5.15B}, BF16 base + FP32 wrapper):} Pass~1/2 max logit diff $0.00000$, loss diff $0.000000$; Step~1 gradients $|\nabla\gamma_{\text{fb}}|=9.094\times 10^{-3}$, $|\nabla\beta_r|=1.206\times 10^{-2}$, $|\nabla s_{\text{pre},0}|=6.714\times 10^{-3}$ (no NaNs); future$\to$past, cross-doc, and doc-reset leakage all $0.000000$ ($t=5\rightarrow 6$ flow $6.31250$); Peak VRAM $11.68$ GB.
+    \item \textbf{Parallel KV check ($K=3$):} \texttt{top1\_match} $=100.0\%$ for both $T=1$ ($\max\Delta=0.76562$) and $T=2$ ($\max\Delta=0.26172$).
+    \item \textbf{Compute:} Training and Phase~1--2 evaluations ran on a single NVIDIA A100 80GB (Colab Pro+); Phase~3 completion ran on a single RunPod A100 80GB.
+\end{itemize}
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+\end{document}
